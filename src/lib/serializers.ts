@@ -279,7 +279,7 @@ export function serializeRepDue(
 
 /** A `Student` row (§5.1) — a space member with the fields the roster shows. */
 export function serializeStudent(
-  user: Pick<User, 'id' | 'name' | 'matricNo' | 'level' | 'email'>,
+  user: Pick<User, 'id' | 'name' | 'matricNo' | 'level' | 'email' | 'phone'>,
   joinedAt: Date,
 ) {
   return {
@@ -288,6 +288,7 @@ export function serializeStudent(
     matricNo: user.matricNo,
     level: user.level,
     email: user.email,
+    phone: user.phone,
     joinedAt: joinedAt.toISOString(),
   };
 }

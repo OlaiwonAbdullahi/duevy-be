@@ -64,7 +64,7 @@ circleRouter.get('/members', requireSpaceRep(), async (req: Request, res: Respon
     db.spaceMembership.count({ where }),
     db.spaceMembership.findMany({
       where,
-      include: { user: { select: { id: true, name: true, matricNo: true, level: true, email: true } } },
+      include: { user: { select: { id: true, name: true, matricNo: true, level: true, email: true, phone: true } } },
       orderBy: { joinedAt: 'desc' },
       skip,
       take,
@@ -357,7 +357,7 @@ circleRouter.get('/overview', requireSpaceRep(), async (req: Request, res: Respo
     db.due.findMany({ where: activeDueOfSpace }),
     db.spaceMembership.findMany({
       where: { spaceId: sid },
-      include: { user: { select: { id: true, name: true, matricNo: true, level: true, email: true } } },
+      include: { user: { select: { id: true, name: true, matricNo: true, level: true, email: true, phone: true } } },
       orderBy: { joinedAt: 'desc' },
       take: 3,
     }),

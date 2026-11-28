@@ -101,6 +101,7 @@ const patchMeSchema = z.object({
     .max(16)
     .regex(/^\+[1-9]\d{1,14}$/, 'must be E.164 format, e.g. +2348012345678')
     .optional(),
+  level: z.string().max(10).optional(),
   // https or one of our own uploads only — never javascript:/data:/http: links.
   avatarUrl: z
     .string()
@@ -133,7 +134,7 @@ const PROFILE_SELECT = {
 } as const;
 
 // School/rep-controlled fields are rejected before validation strips them.
-const READ_ONLY_FIELDS = ['matricNo', 'level', 'department', 'role', 'emailVerified'];
+const READ_ONLY_FIELDS = ['matricNo', 'department', 'role', 'emailVerified'];
 
 function rejectReadOnly(req: Request, res: Response, next: () => void): void {
   const body = (req.body ?? {}) as Record<string, unknown>;
@@ -165,6 +166,7 @@ meRouter.patch('/', rejectReadOnly, validate(patchMeSchema), async (req: Request
   const update: Record<string, unknown> = {};
   if (data.name !== undefined) update.name = data.name;
   if (data.phone !== undefined) update.phone = data.phone;
+  if (data.level !== undefined) update.level = data.level;
   // A different avatar URL replaces (and lets go of) the uploaded file; the
   // same URL echoed back by a profile form changes nothing.
   const avatarReplaced = data.avatarUrl !== undefined && data.avatarUrl !== current.avatarUrl;
