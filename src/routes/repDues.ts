@@ -45,6 +45,14 @@ async function loadDue(sid: string, dueId: string) {
   return due;
 }
 
+/** True if the caller is the lead rep, or a co-rep assigned to this due. */
+function canAccessDue(req: Request, due: { assignedRepId: string | null }): boolean {
+  const rep = (req as AuthenticatedRequest).spaceRep;
+  if (!rep) return false;
+  if (rep.role === 'lead') return true;
+  return due.assignedRepId === rep.userId;
+}
+
 /**
  * Who counts as a guest payer: anyone who isn't a member of the space — by
  * membership, not account type, so a guest who later activates an account (or
@@ -154,7 +162,13 @@ repDuesRouter.get('/dues', async (req: Request, res: Response): Promise<void> =>
 
   // One round trip: the counts filter by the same due criteria as a relation
   // instead of waiting for the due list to collect its ids.
-  const dueWhere = { spaceId: sid, ...(status ? { status } : {}), ...(category ? { category } : {}) };
+  const isCoRep = (req as AuthenticatedRequest).spaceRep?.role === 'co';
+  const dueWhere = {
+    spaceId: sid,
+    ...(status ? { status } : {}),
+    ...(category ? { category } : {}),
+    ...(isCoRep ? { assignedRepId: uid(req) } : {}),
+  };
   const [dues, memberCount, paidCounts, guestCounts] = await Promise.all([
     // id breaks createdAt ties, so the order is the same on every request.
     db.due.findMany({ where: dueWhere, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] }),
@@ -325,6 +339,10 @@ repDuesRouter.patch('/dues/:dueId', typeAlias, validate(patchDueSchema), async (
     errors.notFound(res, 'Due not found');
     return;
   }
+  if (!canAccessDue(req, due)) {
+    errors.forbidden(res, 'You can only manage dues assigned to you');
+    return;
+  }
   if (due.status === 'closed') {
     errors.conflict(res, 'DUE_CLOSED', 'A closed due can no longer be edited');
     return;
@@ -404,6 +422,10 @@ repDuesRouter.post('/dues/:dueId/publish', async (req: Request, res: Response): 
     errors.notFound(res, 'Due not found');
     return;
   }
+  if (!canAccessDue(req, due)) {
+    errors.forbidden(res, 'You can only manage dues assigned to you');
+    return;
+  }
   if (due.status !== 'draft') {
     errors.conflict(res, 'INVALID_TRANSITION', 'Only a draft due can be published');
     return;
@@ -424,6 +446,10 @@ repDuesRouter.post('/dues/:dueId/close', async (req: Request, res: Response): Pr
   const due = await loadDue(sid, req.params.dueId as string);
   if (!due) {
     errors.notFound(res, 'Due not found');
+    return;
+  }
+  if (!canAccessDue(req, due)) {
+    errors.forbidden(res, 'You can only manage dues assigned to you');
     return;
   }
   if (due.status !== 'active') {
@@ -450,6 +476,10 @@ repDuesRouter.delete('/dues/:dueId', async (req: Request, res: Response): Promis
     errors.notFound(res, 'Due not found');
     return;
   }
+  if (!canAccessDue(req, due)) {
+    errors.forbidden(res, 'You can only manage dues assigned to you');
+    return;
+  }
   if (due.status !== 'draft') {
     errors.conflict(res, 'ONLY_DRAFTS_DELETABLE', 'Only draft dues can be deleted');
     return;
@@ -460,9 +490,8 @@ repDuesRouter.delete('/dues/:dueId', async (req: Request, res: Response): Promis
 });
 
 // ---------------------------------------------------------------------------
-// POST /dues/{dueId}/reassign — lead-only. Hands this due's payout-scoping
-// off to a different co-rep. A lead is never a valid target: they already
-// have unrestricted space-wide payout access regardless of assignment.
+// POST /dues/{dueId}/reassign — lead-only. Hands this due's assignment to
+// any rep in the space (lead or co-rep).
 // ---------------------------------------------------------------------------
 const reassignSchema = z.object({ userId: z.string().min(1) });
 
@@ -483,8 +512,8 @@ repDuesRouter.post(
     const targetRep = await db.spaceRep.findUnique({
       where: { userId_spaceId: { userId: targetId, spaceId: sid } },
     });
-    if (!targetRep || targetRep.role !== 'co') {
-      errors.validation(res, [{ field: 'userId', issue: 'must be an existing co-rep of this space' }]);
+    if (!targetRep) {
+      errors.validation(res, [{ field: 'userId', issue: 'must be an existing rep of this space' }]);
       return;
     }
     if (due.assignedRepId === targetId) {
@@ -665,23 +694,26 @@ repDuesRouter.get('/dues/:dueId/collections', async (req: Request, res: Response
   // Everything in one round trip. The due's ownership check runs alongside
   // the reads, not before them: if the due isn't this space's, the results
   // are discarded and nothing but the 404 leaves.
-  const [due, { matching, students }, agg, guests, paidCount, memberCount] = await Promise.all([
-    loadDue(sid, dueId),
+  const due = await loadDue(sid, dueId);
+  if (!due) {
+    errors.notFound(res, 'Due not found');
+    return;
+  }
+  if (!canAccessDue(req, due)) {
+    errors.forbidden(res, 'You can only manage dues assigned to you');
+    return;
+  }
+
+  const [{ matching, students }, agg, guests, paidCount, memberCount] = await Promise.all([
     buildRoster(sid, dueId, statusFilter, q, { skip, take }),
-    // Money totals include guests: that money really arrived.
     db.duePayment.aggregate({
       where: { dueId },
       _sum: { amountPaid: true, processingFee: true, duevyFee: true, netToSpace: true },
     }),
     guestPayers(sid, dueId),
-    // Paid/unpaid compare against members, so guests are left out of them.
     db.duePayment.count({ where: { dueId, ...paidByMember(sid) } }),
     db.spaceMembership.count({ where: { spaceId: sid } }),
   ]);
-  if (!due) {
-    errors.notFound(res, 'Due not found');
-    return;
-  }
   const collected = agg._sum.amountPaid ?? 0;
   const fees = (agg._sum.processingFee ?? 0) + (agg._sum.duevyFee ?? 0);
   const net = agg._sum.netToSpace ?? 0;
@@ -739,6 +771,10 @@ repDuesRouter.get('/dues/:dueId/collections/export', async (req: Request, res: R
     errors.notFound(res, 'Due not found');
     return;
   }
+  if (!canAccessDue(req, due)) {
+    errors.forbidden(res, 'You can only manage dues assigned to you');
+    return;
+  }
 
   // The CSV is strictly the "who paid" sheet: members who paid plus guest-link
   // payers. Unpaid members are never exported, whatever the query asks for.
@@ -794,6 +830,10 @@ repDuesRouter.get('/dues/:dueId/poster', async (req: Request, res: Response): Pr
   });
   if (!due || due.spaceId !== sid) {
     errors.notFound(res, 'Due not found');
+    return;
+  }
+  if (!canAccessDue(req, due)) {
+    errors.forbidden(res, 'You can only manage dues assigned to you');
     return;
   }
   // The poster carries the guest pay link, which only exists for a published,
@@ -880,6 +920,10 @@ repDuesRouter.post('/dues/:dueId/remind', validate(remindSchema), async (req: Re
   const due = await loadDue(sid, req.params.dueId as string);
   if (!due) {
     errors.notFound(res, 'Due not found');
+    return;
+  }
+  if (!canAccessDue(req, due)) {
+    errors.forbidden(res, 'You can only manage dues assigned to you');
     return;
   }
 
