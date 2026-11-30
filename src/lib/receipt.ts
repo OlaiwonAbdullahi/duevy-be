@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import PDFDocument from 'pdfkit';
-import { formatNaira } from './money';
+import { formatNaira, splitWithdrawalFee } from './money';
 import { buildQrModules, drawStylishQr, type QrModules } from './qr';
 import { resolveReceiptDesign, type ResolvedReceiptDesign } from '../services/receiptDesign.service';
 
@@ -52,8 +52,10 @@ const FONT = {
 const IMAGE = {
   /** The app's card artwork, behind the header. */
   doodle: path.join(ASSETS, 'images/doodle-card.jpg'),
-  /** Mark + wordmark in white, for the green header (1488×428). */
+  /** Mark + wordmark in white, for the green header (1488x428). */
   logoWhite: path.join(ASSETS, 'images/duevy-logo-white.png'),
+  /** Mark + wordmark in brand green, for white backgrounds. */
+  logoGreen: path.join(ASSETS, 'images/duevy-logo-green.png'),
 };
 
 const COLOR = {
@@ -422,6 +424,161 @@ function verifyHost(url?: string): string {
  * One layout for one due or many: the dues are always itemised, and the page
  * grows past A5 rather than splitting a long basket across pages.
  */
+// ---------------------------------------------------------------------------
+// Withdrawal receipt
+// ---------------------------------------------------------------------------
+
+export interface WithdrawalReceiptData {
+  reference: string;
+  spaceName: string;
+  destination: string;
+  accountMasked: string;
+  requestedBy: string;
+  grossKobo: number;
+  feeKobo: number;
+  netKobo: number;
+  dueTitle: string | null;
+  note: string | null;
+  settledAt: Date;
+}
+
+function drawWithdrawalCard(
+  doc: PDFKit.PDFDocument,
+  d: WithdrawalReceiptData,
+  cardTop: number,
+  cardLeft: number,
+  cardWidth: number,
+): number {
+  const inset = 20;
+  const pad = cardLeft + inset;
+  const contentW = cardWidth - inset * 2;
+  const { chargeKobo, vatKobo } = splitWithdrawalFee(d.feeKobo);
+  let y = cardTop + 22;
+
+  // ── Logo (green on white) ───────────────────────────────────────────
+  const logoH = 22;
+  tryImage(doc, bundledImage(IMAGE.logoGreen), cardLeft + (cardWidth - 76) / 2, y, { height: logoH });
+  y += logoH + 12;
+
+  // ── Title ────────────────────────────────────────────────────────────
+  doc.font('semibold').fontSize(13).fillColor(COLOR.brand)
+    .text('NGN WITHDRAWAL', cardLeft, y, { width: cardWidth, align: 'center', characterSpacing: 1.2 });
+  y += 26;
+
+  // ── "You withdrew:" banner (doodle background) ──────────────────────
+  const bannerH = 68;
+  doc.roundedRect(pad, y, contentW, bannerH, 12).fill(COLOR.brand);
+  doc.save();
+  doc.roundedRect(pad, y, contentW, bannerH, 12).clip();
+  doc.opacity(0.35);
+  const tileH = bannerH + 20;
+  const tileW = tileH * 1.5;
+  for (let tx = pad; tx < pad + contentW; tx += tileW) {
+    tryImage(doc, bundledImage(IMAGE.doodle), tx, y - 10, { width: tileW, height: tileH });
+  }
+  doc.restore();
+  doc.font('regular').fontSize(10).fillColor(COLOR.onBrandMuted)
+    .text('You withdrew:', cardLeft, y + 14, { width: cardWidth, align: 'center' });
+  doc.font('bold').fontSize(28).fillColor(COLOR.onBrand)
+    .text(formatNaira(d.netKobo), cardLeft, y + 30, { width: cardWidth, align: 'center' });
+  y += bannerH + 24;
+
+  // ── Section: Transaction Summary ─────────────────────────────────────
+  const sectionHeader = (label: string) => {
+    doc.font('semibold').fontSize(8.5).fillColor(COLOR.ink)
+      .text(label, pad, y, { width: contentW, characterSpacing: 0.8 });
+    y += 18;
+  };
+
+  const row = (label: string, value: string) => {
+    doc.font('regular').fontSize(9.5).fillColor(COLOR.muted)
+      .text(label, pad, y, { width: contentW * 0.45 });
+    doc.font('semibold').fontSize(9.5).fillColor(COLOR.ink)
+      .text(value, pad + contentW * 0.45, y, { width: contentW * 0.55, align: 'right' });
+    y += 18;
+    doc.moveTo(pad, y).lineTo(pad + contentW, y).lineWidth(0.4).dash(3, { space: 3 }).strokeColor(COLOR.line).stroke().undash();
+    y += 10;
+  };
+
+  sectionHeader('TRANSACTION SUMMARY');
+  row('Amount sent', formatNaira(d.netKobo));
+  row('Transfer Fee', formatNaira(chargeKobo));
+  if (vatKobo > 0) row('VAT (7.5%)', formatNaira(vatKobo));
+  row('Total debited', formatNaira(d.grossKobo));
+  y += 6;
+
+  // ── Section: Receiver's Details ──────────────────────────────────────
+  sectionHeader("Receiver's Details");
+  if (d.destination) row('Account Name', d.destination);
+  row('Account', d.accountMasked);
+  row('From', d.spaceName);
+  if (d.dueTitle) row('Due', d.dueTitle);
+  row('Requested by', d.requestedBy);
+  y += 2;
+
+  // Date on its own like Azza
+  doc.font('regular').fontSize(9.5).fillColor(COLOR.muted)
+    .text('Date:', pad, y, { width: contentW * 0.3 });
+  doc.font('semibold').fontSize(9.5).fillColor(COLOR.ink)
+    .text(formatPaidAt(d.settledAt), pad + contentW * 0.3, y, { width: contentW * 0.7, align: 'right' });
+  y += 18;
+  doc.moveTo(pad, y).lineTo(pad + contentW, y).lineWidth(0.4).dash(3, { space: 3 }).strokeColor(COLOR.line).stroke().undash();
+  y += 14;
+
+  if (d.note) {
+    doc.font('regular').fontSize(9).fillColor(COLOR.muted)
+      .text(d.note, pad, y, { width: contentW });
+    y = doc.y + 10;
+  }
+
+  // ── Thank you ────────────────────────────────────────────────────────
+  y += 6;
+  doc.font('semibold').fontSize(8.5).fillColor(COLOR.brand)
+    .text('THANK YOU FOR USING DUEVY!', cardLeft, y, { width: cardWidth, align: 'center', characterSpacing: 1 });
+  y += 24;
+
+  return y;
+}
+
+export async function renderWithdrawalReceiptPdf(input: WithdrawalReceiptData): Promise<Buffer> {
+  const WD_MARGIN = 20;
+  const cardLeft = WD_MARGIN;
+  const cardWidth = PAGE_W - WD_MARGIN * 2;
+  const cardTop = WD_MARGIN;
+
+  const scratch = new PDFDocument({ size: [PAGE_W, 5000], margin: 0 });
+  registerFonts(scratch);
+  const cardBottom = drawWithdrawalCard(scratch, input, cardTop, cardLeft, cardWidth);
+  scratch.end();
+  const pageH = Math.max(A5_H, Math.ceil(cardBottom + WD_MARGIN));
+
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: [PAGE_W, pageH],
+      margin: 0,
+      info: { Title: `Withdrawal ${input.reference}` },
+    });
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+    registerFonts(doc);
+
+    doc.rect(0, 0, PAGE_W, pageH).fill(COLOR.page);
+
+    // ── White card ──────────────────────────────────────────────────────
+    const cardH = cardBottom - cardTop;
+    doc.roundedRect(cardLeft, cardTop, cardWidth, cardH, 10).fill('#ffffff');
+    drawWithdrawalCard(doc, input, cardTop, cardLeft, cardWidth);
+
+    doc.end();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Payment receipt
+// ---------------------------------------------------------------------------
+
 export async function renderReceiptPdf(input: ReceiptData): Promise<Buffer> {
   const d: ReceiptData = input.verifyUrl ? { ...input, qrModules: buildQrModules(input.verifyUrl) } : input;
   const lines: Line[] = d.lines && d.lines.length > 0 ? d.lines : [{ title: d.title, amountKobo: d.netToSpace }];

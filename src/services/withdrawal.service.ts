@@ -28,6 +28,7 @@ import { decrypt, encrypt } from '../lib/encryption';
 import { assertPassword, getSignatoryIds, REQUIRED_SIGNATORIES } from './signatory.service';
 import { env } from '../config/env';
 import { sendWithdrawalUpdateEmail, type WithdrawalUpdate } from '../lib/email';
+import { renderWithdrawalReceiptPdf } from '../lib/receipt';
 
 /**
  * Withdrawals: a space's lead rep moves the space's balance to one of its
@@ -697,8 +698,32 @@ async function emailReps(p: Payout, outcome: WithdrawalUpdate['outcome']): Promi
     at: p.settledAt ?? p.reversedAt ?? p.failedAt ?? p.cancelledAt ?? new Date(),
     link: `${env.FRONTEND_URL}/dashboard/payout`,
   };
+  let pdf: { filename: string; content: Buffer } | undefined;
+  if (outcome === 'success') {
+    try {
+      pdf = {
+        filename: `withdrawal-${p.reference}.pdf`,
+        content: await renderWithdrawalReceiptPdf({
+          reference: p.reference,
+          spaceName: space?.name ?? 'your space',
+          destination: p.accountName ?? '',
+          accountMasked: p.accountMasked,
+          requestedBy: requester?.name ?? 'A rep',
+          grossKobo: p.amount,
+          feeKobo: p.feeKobo,
+          netKobo: p.netKobo,
+          dueTitle: due?.title ?? null,
+          note: p.note,
+          settledAt: p.settledAt ?? new Date(),
+        }),
+      };
+    } catch (err) {
+      logger.warn({ ref: p.reference, err: (err as Error).message }, 'withdrawal receipt PDF failed — sending email without it');
+    }
+  }
+
   const sent = await Promise.allSettled(
-    reps.map((r) => sendWithdrawalUpdateEmail(r.user.email, r.user.name, { ...base, viewerIsRequester: r.userId === p.requestedById })),
+    reps.map((r) => sendWithdrawalUpdateEmail(r.user.email, r.user.name, { ...base, viewerIsRequester: r.userId === p.requestedById }, pdf)),
   );
   for (const [i, r] of sent.entries()) {
     if (r.status === 'rejected') logger.warn({ ref: p.reference, repId: reps[i]!.userId, err: (r.reason as Error)?.message }, 'withdrawal email failed');

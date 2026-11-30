@@ -28,6 +28,7 @@ import { notifyMany } from '../lib/notifications';
 import { writeAudit } from '../lib/audit';
 import { quoteWithdrawal, requestWithdrawal, setWithdrawalPinByRep, type PinChange } from '../services/withdrawal.service';
 import { buildWithdrawalPinResetEmail, sendEmail } from '../lib/email';
+import { renderWithdrawalReceiptPdf, type WithdrawalReceiptData } from '../lib/receipt';
 import { addBeneficiary, listBeneficiaries, removeBeneficiary, resolveBankDetails } from '../services/beneficiary.service';
 import { listSignatories, REQUIRED_SIGNATORIES, setSignatories, setWithdrawalAuthMode } from '../services/signatory.service';
 import { getSpaceFunds } from '../services/sweep.service';
@@ -518,4 +519,41 @@ payoutsRouter.get('/payout/:payoutId', async (req: Request, res: Response): Prom
     ? await getApprovalState(payout)
     : null;
   ok(res, { ...serializePayout(payout), approval });
+});
+
+// GET /payout/:payoutId/receipt — withdrawal receipt PDF (success only).
+payoutsRouter.get('/payout/:payoutId/receipt', async (req: Request, res: Response): Promise<void> => {
+  const payout = await db.payout.findUnique({
+    where: { id: req.params.payoutId as string },
+    include: {
+      space: { select: { name: true } },
+      requestedBy: { select: { name: true } },
+      due: { select: { title: true } },
+    },
+  });
+  if (!payout || payout.spaceId !== spaceId(req)) {
+    errors.notFound(res, 'Payout not found');
+    return;
+  }
+  if (payout.status !== 'success') {
+    errors.notFound(res, 'Receipt is only available for completed withdrawals');
+    return;
+  }
+  const data: WithdrawalReceiptData = {
+    reference: payout.reference,
+    spaceName: payout.space.name,
+    destination: payout.accountName ?? '',
+    accountMasked: payout.accountMasked,
+    requestedBy: payout.requestedBy?.name ?? 'A rep',
+    grossKobo: payout.amount,
+    feeKobo: payout.feeKobo,
+    netKobo: payout.netKobo,
+    dueTitle: payout.due?.title ?? null,
+    note: payout.note,
+    settledAt: payout.settledAt ?? payout.requestedAt,
+  };
+  const pdf = await renderWithdrawalReceiptPdf(data);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `${req.query.download === '1' ? 'attachment' : 'inline'}; filename="withdrawal-${payout.reference}.pdf"`);
+  res.status(200).send(pdf);
 });

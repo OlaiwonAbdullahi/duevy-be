@@ -748,8 +748,13 @@ export function buildWithdrawalUpdateEmail(name: string, w: WithdrawalUpdate) {
   return { subject: headerSafe(copy.subject), html, text };
 }
 
-export async function sendWithdrawalUpdateEmail(to: string, name: string, w: WithdrawalUpdate): Promise<void> {
-  await sendEmail({ to, ...buildWithdrawalUpdateEmail(name, w) });
+export async function sendWithdrawalUpdateEmail(
+  to: string,
+  name: string,
+  w: WithdrawalUpdate,
+  pdf?: { filename: string; content: Buffer },
+): Promise<void> {
+  await sendEmail({ to, ...buildWithdrawalUpdateEmail(name, w), ...(pdf ? { attachments: [pdf] } : {}) });
 }
 
 export type WithdrawalOtp = {
