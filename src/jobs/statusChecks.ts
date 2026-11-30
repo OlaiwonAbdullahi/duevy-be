@@ -85,12 +85,14 @@ let running: Promise<void> | null = null;
 
 /** Run health probes every 5 minutes. Returns a handle for shutdown. */
 export function startStatusCheckJob(intervalMs = 5 * 60 * 1000): NodeJS.Timeout {
-  return setInterval(() => {
+  const run = () => {
     if (running) return;
     running = runStatusCheckOnce()
       .catch((err) => logger.warn({ err: (err as Error).message }, 'status check job failed'))
       .finally(() => {
         running = null;
       });
-  }, intervalMs);
+  };
+  run();
+  return setInterval(run, intervalMs);
 }

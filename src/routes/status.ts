@@ -111,8 +111,16 @@ statusRouter.get('/status/history', async (req: Request, res: Response): Promise
 
   const history: Record<string, { day: string; services: Record<string, { uptime: number; status: string }> }> = {};
 
+  // Pre-fill every day in the range so the frontend always has a complete grid.
+  const SERVICES = ['database', 'payments', 'withdrawals'];
+  const noData = { uptime: 100, status: 'no_data' as const };
+  for (let d = new Date(since); d <= new Date(); d.setDate(d.getDate() + 1)) {
+    const key = d.toISOString().slice(0, 10);
+    history[key] = { day: key, services: Object.fromEntries(SERVICES.map((s) => [s, { ...noData }])) };
+  }
+
   for (const row of rows) {
-    if (!history[row.day]) history[row.day] = { day: row.day, services: {} };
+    if (!history[row.day]) history[row.day] = { day: row.day, services: Object.fromEntries(SERVICES.map((s) => [s, { ...noData }])) };
     const total = Number(row.total);
     const down = Number(row.down);
     const degraded = Number(row.degraded);
