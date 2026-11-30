@@ -1,11 +1,12 @@
 import { Router, type Request, type Response } from 'express';
-import { verifyPassword, hashPassword, generateTempPassword } from '../lib/password';
+import { verifyPassword, hashPassword } from '../lib/password';
 import { z } from 'zod';
 import { type RepRole } from '@prisma/client';
 import { db } from '../config/db';
 import { env } from '../config/env';
 import { generateId } from '../lib/id';
-import { sendCoRepTempPasswordEmail } from '../lib/email';
+import { sendCoRepInviteEmail } from '../lib/email';
+import { generateToken, hashToken } from '../lib/tokens';
 import { getKycPolicy } from '../services/kycPolicy.service';
 import { canCollect } from '../services/kyc.service';
 import { CLEARED_PIN, cancelPayout } from '../services/withdrawal.service';
@@ -16,6 +17,7 @@ import { ok, fail, errors } from '../lib/response';
 import { parseListQuery, buildMeta } from '../lib/pagination';
 import { serializeSpace, serializeStudent, serializeAuditLog } from '../lib/serializers';
 import { writeAudit } from '../lib/audit';
+import { logger } from '../lib/logger';
 import { notify } from '../lib/notifications';
 import { generateJoinCode } from '../lib/joincode';
 import { generateReferralCode } from '../lib/referral';
@@ -223,11 +225,9 @@ circleRouter.post('/reps', requireSpaceRep(true), validate(addRepSchema), async 
     }
   }
 
-  // A brand-new email, or a guest/passwordless account, gets a one-time
-  // password so they can sign in. An existing full account keeps its password.
+  // A brand-new email, or a guest/passwordless account, gets a set-password
+  // link so they can choose their own. An existing full account keeps theirs.
   const needsPassword = !existing || existing.isGuest || !existing.passwordHash;
-  const tempPassword = needsPassword ? generateTempPassword() : null;
-  const passwordHash = tempPassword ? await hashPassword(tempPassword, env.BCRYPT_ROUNDS) : undefined;
   const displayName = existing?.name ?? name ?? nameFromEmail(email);
   const me = await actor(req);
 
@@ -240,7 +240,6 @@ circleRouter.post('/reps', requireSpaceRep(true), validate(addRepSchema), async 
           name: displayName,
           email,
           emailVerified: true,
-          passwordHash,
           role: 'rep',
           isRep: true,
           repApplicationStatus: 'approved',
@@ -259,8 +258,7 @@ circleRouter.post('/reps', requireSpaceRep(true), validate(addRepSchema), async 
           isRep: true,
           repApplicationStatus: 'approved',
           referralCode,
-          // Activate a guest/passwordless account with the one-time password.
-          ...(needsPassword ? { passwordHash, isGuest: false, emailVerified: true } : {}),
+          ...(needsPassword ? { isGuest: false, emailVerified: true } : {}),
         },
       });
     }
@@ -270,12 +268,16 @@ circleRouter.post('/reps', requireSpaceRep(true), validate(addRepSchema), async 
     return { userId, rep: r };
   });
 
-  if (tempPassword) {
-    await sendCoRepTempPasswordEmail(email, displayName, {
+  if (needsPassword) {
+    const token = generateToken();
+    await db.passwordReset.create({
+      data: { userId: created.userId, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1000) },
+    });
+    await sendCoRepInviteEmail(email, displayName, {
       spaceName: space?.name ?? 'your space',
       inviterName: me.name,
-      tempPassword,
-    }).catch((err) => console.error('[co-rep temp password email]', err));
+      setPasswordLink: `${env.FRONTEND_URL}/reset-password?token=${token}&activate=1`,
+    }).catch((err) => logger.error({ err: (err as Error).message }, 'co-rep invite email failed'));
   }
 
   await notify({

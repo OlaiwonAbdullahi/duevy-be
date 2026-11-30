@@ -453,14 +453,18 @@ authRouter.post(
       ]);
 
       if (rotated.count === 0) {
-        // Unknown, expired, or already revoked. Only a replay of a revoked
-        // token is treated as stolen, ending every session for this user.
+        // Unknown, expired, or already revoked. A token revoked in the last
+        // few seconds is likely a concurrent refresh from another tab, not
+        // theft — only escalate past the grace window.
+        const GRACE_MS = 10_000;
         const stored = await db.refreshToken.findUnique({ where: { tokenHash } });
         if (stored && stored.userId === payload.sub && stored.expiresAt >= now && stored.revokedAt) {
-          await db.refreshToken.updateMany({
-            where: { userId: stored.userId, revokedAt: null },
-            data: { revokedAt: new Date() },
-          });
+          if (stored.revokedAt.getTime() < now.getTime() - GRACE_MS) {
+            await db.refreshToken.updateMany({
+              where: { userId: stored.userId, revokedAt: null },
+              data: { revokedAt: new Date() },
+            });
+          }
         }
         clearRefreshCookie(res);
         errors.unauthorized(res, "Invalid or expired refresh token");

@@ -11,7 +11,7 @@ import { env } from '../config/env';
 const TTL_MS = 60 * 60 * 1000;
 
 function sign(payload: string): string {
-  return createHmac('sha256', env.JWT_REFRESH_SECRET).update(`receipt-access:${payload}`).digest('base64url');
+  return createHmac('sha256', env.RECEIPT_ACCESS_SECRET ?? env.JWT_REFRESH_SECRET).update(`receipt-access:${payload}`).digest('base64url');
 }
 
 export function createReceiptAccessToken(email: string, now = Date.now()): string {

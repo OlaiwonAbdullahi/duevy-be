@@ -740,9 +740,11 @@ repDuesRouter.get('/dues/:dueId/collections', async (req: Request, res: Response
 // ---------------------------------------------------------------------------
 // GET /dues/{dueId}/collections/export — CSV roster (§7.8)
 // ---------------------------------------------------------------------------
-function csvCell(value: string | null): string {
-  const v = value ?? '';
-  return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+function csvCell(value: string | number | null): string {
+  if (value === null) return '';
+  let v = String(value);
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+  return /[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
 /** An ISO timestamp as a readable Lagos date-time for the sheet, or blank. */

@@ -104,9 +104,12 @@ const envSchema = z.object({
   // every user. Defaults to 1 in production, 0 (don't trust) elsewhere.
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).optional(),
   BCRYPT_ROUNDS: z.coerce.number().int().min(10).max(15).default(12),
-  // Optional dedicated key for encrypting stored bank account numbers.
-  // Falls back to a key derived from JWT_REFRESH_SECRET when unset.
-  ENCRYPTION_KEY: z.string().optional(),
+  // Dedicated key for encrypting stored bank account numbers.
+  // Required in production; falls back to JWT_REFRESH_SECRET elsewhere.
+  ENCRYPTION_KEY: z.string().min(32).optional(),
+  // Dedicated key for receipt-access HMAC signatures.
+  // Required in production; falls back to JWT_REFRESH_SECRET elsewhere.
+  RECEIPT_ACCESS_SECRET: z.string().min(32).optional(),
   COOKIE_SECURE: z
     .string()
     .transform((v) => v === 'true')
@@ -149,6 +152,12 @@ const envSchema = z.object({
   }
   if (val.NODE_ENV === 'production' && val.PAYMENT_PROVIDER === 'fake') {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PAYMENT_PROVIDER'], message: 'the fake provider cannot run in production' });
+  }
+  if (val.NODE_ENV === 'production' && !val.ENCRYPTION_KEY) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ENCRYPTION_KEY'], message: 'required in production — bank account encryption must not share the JWT secret' });
+  }
+  if (val.NODE_ENV === 'production' && !val.RECEIPT_ACCESS_SECRET) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['RECEIPT_ACCESS_SECRET'], message: 'required in production — receipt access must not share the JWT secret' });
   }
 });
 

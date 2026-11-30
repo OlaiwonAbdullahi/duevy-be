@@ -1371,7 +1371,7 @@ model Refund {
   // The payer's source account, copied in at refund time (what the transfer needs).
   bankCode         String
   bankName         String?
-  accountNumber    String
+  accountNumberEnc String
   accountName      String?
   accountMasked    String // "GTBank •••• 6789" — safe to show
   reason           String?

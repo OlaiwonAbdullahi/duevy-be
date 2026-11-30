@@ -14,27 +14,23 @@ import { type AuthenticatedRequest } from "./auth";
  * would count each other's requests. If Redis fails, the request passes
  * (passOnStoreError): a rate limit is never worth blocking payments over.
  */
-function limiter(name: string, options: Partial<Options>) {
+function limiter(name: string, options: Partial<Options>, { closedOnError = false } = {}) {
   const redis = getRedis();
   let store: Store | undefined;
   if (redis) {
     const redisStore = new RedisStore({
       prefix: `rl:${name}:`,
       sendCommand: (command: string, ...args: string[]) => {
-        // Not connected (down, or still connecting at boot): fail at once
-        // rather than queueing behind timeouts, so an outage adds no latency.
         if (redis.status !== 'ready') return Promise.reject(new Error('redis not ready')) as Promise<never>;
         return redis.call(command, ...args) as Promise<never>;
       },
     });
-    // The store loads its Lua scripts as it is built; if Redis isn't up yet
-    // that rejects before anything awaits it. Its first use reloads them.
     const scripts = redisStore as unknown as { incrementScriptSha?: Promise<unknown>; getScriptSha?: Promise<unknown> };
     scripts.incrementScriptSha?.catch(() => {});
     scripts.getScriptSha?.catch(() => {});
-    store = failOpen(redisStore);
+    store = closedOnError ? redisStore : failOpen(redisStore);
   }
-  return rateLimit({ ...options, ...(store ? { store } : {}), passOnStoreError: true });
+  return rateLimit({ ...options, ...(store ? { store } : {}), passOnStoreError: !closedOnError });
 }
 
 /**
@@ -97,7 +93,7 @@ export const authLimiter = limiter("auth", {
       "Too many authentication attempts, please try again later.",
     );
   },
-});
+}, { closedOnError: true });
 
 // Join-code lookup: 10/min per user to prevent code enumeration (§4.3).
 export const lookupLimiter = limiter("lookup", {
@@ -132,7 +128,7 @@ export const sensitiveLimiter = limiter("sensitive", {
   handler: (req, res) => {
     fail(res, 429, "RATE_LIMITED", "Too many requests, please slow down.");
   },
-});
+}, { closedOnError: true });
 
 // Feedback form: 5 per 10 minutes per user — plenty for real feedback, not for spam.
 export const feedbackLimiter = limiter("feedback", {

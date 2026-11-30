@@ -293,29 +293,28 @@ export async function sendAccountActivationEmail(
  * Duevy account for them. The one-time password rides in this email; they sign
  * in with it and are expected to set their own password straight away.
  */
-export async function sendCoRepTempPasswordEmail(
+export async function sendCoRepInviteEmail(
   to: string,
   name: string,
-  opts: { spaceName: string; inviterName: string; tempPassword: string },
+  opts: { spaceName: string; inviterName: string; setPasswordLink: string },
 ): Promise<void> {
-  const link = `${env.FRONTEND_URL}/login`;
   const html = renderEmail(
     `
     <h1>You're a co-rep of ${escapeHtml(opts.spaceName)}</h1>
     <p>Hi ${escapeHtml(firstName(name))}, ${escapeHtml(opts.inviterName)} added you as a co-rep of ${escapeHtml(opts.spaceName)} on Duevy. We created an account for this email address so you can help manage dues.</p>
-    <p class="callout">Sign in with <strong>${escapeHtml(to)}</strong> and this temporary password:<br><strong style="font-size:18px;letter-spacing:1px;">${escapeHtml(opts.tempPassword)}</strong></p>
-    <a href="${link}" class="btn">Sign in</a>
-    <p class="muted">For your security, change this password as soon as you sign in. If you didn't expect this, you can ignore this email.</p>
+    <p>Set a password to get started:</p>
+    <a href="${opts.setPasswordLink}" class="btn">Set password</a>
+    <p class="muted">The link works once and expires in 72 hours. If you didn't expect this, you can ignore this email.</p>
   `,
     BRAND,
-    { preheader: `You're now a co-rep of ${opts.spaceName}. Here's how to sign in.` },
+    { preheader: `You're now a co-rep of ${opts.spaceName}. Set a password to get started.` },
   );
 
   await sendEmail({
     to,
     subject: `You're a co-rep of ${opts.spaceName} on Duevy`,
     html,
-    text: `Hi ${firstName(name)},\n\n${opts.inviterName} added you as a co-rep of ${opts.spaceName} on Duevy. We created an account for this email address.\n\nSign in at ${link} with:\nEmail: ${to}\nTemporary password: ${opts.tempPassword}\n\nChange this password as soon as you sign in.`,
+    text: `Hi ${firstName(name)},\n\n${opts.inviterName} added you as a co-rep of ${opts.spaceName} on Duevy. We created an account for this email address.\n\nSet a password to get started:\n${opts.setPasswordLink}\n\nThe link works once and expires in 72 hours.`,
   });
 }
 

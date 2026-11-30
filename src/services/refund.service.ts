@@ -5,7 +5,7 @@ import { AppError, conflict, forbidden, notFound } from '../lib/errors';
 import { logger } from '../lib/logger';
 import { generateReference } from '../lib/money';
 import { transferNarration } from '../lib/narration';
-import { maskAccountNumber } from '../lib/encryption';
+import { decrypt, encrypt, maskAccountNumber } from '../lib/encryption';
 import { generateId } from '../lib/id';
 import { notifyMany } from '../lib/notifications';
 import { getPaymentProvider, ProviderError } from '../providers/payment';
@@ -122,7 +122,7 @@ export async function requestRefund(req: RefundRequest): Promise<Refund> {
         status: 'pending',
         bankCode: checkout.senderBankCode!,
         bankName: checkout.senderBank,
-        accountNumber: checkout.senderAccountNumber!,
+        accountNumberEnc: encrypt(checkout.senderAccountNumber!),
         accountName: checkout.senderName,
         accountMasked,
         reason: req.reason?.slice(0, 300) ?? null,
@@ -189,7 +189,7 @@ export async function dispatchRefund(refundId: string): Promise<void> {
     const result = await getPaymentProvider().initiateTransfer({
       from: 'business',
       bankCode: refund.bankCode,
-      accountNumber: refund.accountNumber,
+      accountNumber: decrypt(refund.accountNumberEnc),
       accountName: refund.accountName ?? '',
       amountKobo: refund.amountKobo,
       reference: refund.reference,

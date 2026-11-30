@@ -281,7 +281,7 @@ const putPasswordSchema = z.object({
   newPassword: z.string().min(8),
 });
 
-meRouter.put('/password', validate(putPasswordSchema), async (req: Request, res: Response): Promise<void> => {
+meRouter.put('/password', sensitiveLimiter, validate(putPasswordSchema), async (req: Request, res: Response): Promise<void> => {
   const uid = userId(req);
   const { currentPassword, newPassword } = req.body as z.infer<typeof putPasswordSchema>;
 

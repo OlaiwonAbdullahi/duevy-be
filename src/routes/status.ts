@@ -69,7 +69,7 @@ async function probeWithdrawals(): Promise<ServiceStatus> {
   }
 }
 
-// GET /v1/public/status — live probe
+// GET /v1/public/status — live probe (aggregate only; per-service detail is admin-only)
 statusRouter.get('/status', async (_req: Request, res: Response): Promise<void> => {
   const [database, payments, withdrawals] = await Promise.all([
     probeDatabase(),
@@ -85,7 +85,7 @@ statusRouter.get('/status', async (_req: Request, res: Response): Promise<void> 
       : 'operational';
 
   logger.debug({ overall, services }, 'status check');
-  ok(res, { overall, services, checkedAt: new Date().toISOString() });
+  ok(res, { overall, checkedAt: new Date().toISOString() });
 });
 
 // GET /v1/public/status/history?days=90 — daily uptime percentages

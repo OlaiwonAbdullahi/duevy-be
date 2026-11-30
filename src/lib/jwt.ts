@@ -19,6 +19,9 @@ export interface RefreshTokenPayload extends JWTPayload {
 const accessSecret = new TextEncoder().encode(env.JWT_ACCESS_SECRET);
 const refreshSecret = new TextEncoder().encode(env.JWT_REFRESH_SECRET);
 
+const ISSUER = 'duevy';
+const AUDIENCE = 'duevy-api';
+
 /** Sign a short-lived access token (default 15 min). */
 export async function signAccessToken(
   payload: Omit<AccessTokenPayload, 'iat' | 'exp'>,
@@ -26,6 +29,8 @@ export async function signAccessToken(
   return new SignJWT(payload)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
+    .setIssuer(ISSUER)
+    .setAudience(AUDIENCE)
     .setExpirationTime(env.JWT_ACCESS_EXPIRES_IN)
     .sign(accessSecret);
 }
@@ -37,6 +42,8 @@ export async function signRefreshToken(
   return new SignJWT(payload)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
+    .setIssuer(ISSUER)
+    .setAudience(AUDIENCE)
     .setExpirationTime(env.JWT_REFRESH_EXPIRES_IN)
     .sign(refreshSecret);
 }
@@ -45,7 +52,7 @@ export async function signRefreshToken(
 export async function verifyAccessToken(
   token: string,
 ): Promise<AccessTokenPayload> {
-  const { payload } = await jwtVerify(token, accessSecret, { algorithms: ['HS256'] });
+  const { payload } = await jwtVerify(token, accessSecret, { algorithms: ['HS256'], issuer: ISSUER, audience: AUDIENCE });
   return payload as AccessTokenPayload;
 }
 
@@ -53,7 +60,7 @@ export async function verifyAccessToken(
 export async function verifyRefreshToken(
   token: string,
 ): Promise<RefreshTokenPayload> {
-  const { payload } = await jwtVerify(token, refreshSecret, { algorithms: ['HS256'] });
+  const { payload } = await jwtVerify(token, refreshSecret, { algorithms: ['HS256'], issuer: ISSUER, audience: AUDIENCE });
   return payload as RefreshTokenPayload;
 }
 
