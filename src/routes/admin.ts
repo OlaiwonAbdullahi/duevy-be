@@ -346,7 +346,7 @@ async function platformMetrics() {
     // Duevy's take-home: the processing fee less what 9jaPay actually bills on
     // collections. 9jaPay currently charges ₦0 on the inflow (verified on the
     // live ledger), so this is effectively the full 1.5% fee kept.
-    profit: {
+    fee: {
       total: checkoutFees - providerFeesTotal,
       providerFees: providerFeesTotal,
       last30Days: (recent._sum.feeKobo ?? 0) - providerFeesRecent,
@@ -365,9 +365,9 @@ async function platformMetrics() {
  * 24 hours by hour, the last 7 days by day, and the last 30 days by day. Each
  * bucket carries what students paid (`volume`), how many payments, the
  * processing fees Duevy earned (`revenue`) and its take-home after 9jaPay's cut
- * (`profit`). Empty buckets are filled with zeros so the axis stays continuous.
+ * (`fee`). Empty buckets are filled with zeros so the axis stays continuous.
  */
-export type AdminTrendPoint = { bucket: string; volume: number; payments: number; revenue: number; profit: number };
+export type AdminTrendPoint = { bucket: string; volume: number; payments: number; revenue: number; fee: number };
 export type AdminTrends = { day: AdminTrendPoint[]; week: AdminTrendPoint[]; month: AdminTrendPoint[] };
 
 type TrendRow = { bucket: string; volume: bigint; payments: number; fees: bigint };
@@ -376,7 +376,7 @@ function toTrendPoints(rows: TrendRow[]): AdminTrendPoint[] {
   return rows.map((r) => {
     const volume = Number(r.volume);
     const revenue = Number(r.fees);
-    return { bucket: r.bucket, volume, payments: r.payments, revenue, profit: revenue - providerCollectionFee(volume) };
+    return { bucket: r.bucket, volume, payments: r.payments, revenue, fee: revenue - providerCollectionFee(volume) };
   });
 }
 
@@ -594,7 +594,7 @@ async function computeAdminOverview() {
     dues,
     floatHeld: Math.max(0, fin.held),
     revenue: metrics.revenue,
-    profit: metrics.profit,
+    fee: metrics.fee,
     transactions: metrics.transactions,
     trends,
     attention,
