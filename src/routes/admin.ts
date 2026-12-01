@@ -312,7 +312,7 @@ async function platformMetrics() {
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
   const paidCheckouts = (from?: Date) =>
     db.checkout.aggregate({
-      where: { status: 'paid', ...(from ? { paidAt: { gte: from } } : {}) },
+      where: { status: 'paid', provider: 'ninejapay', ...(from ? { paidAt: { gte: from } } : {}) },
       _count: { _all: true },
       _sum: { feeKobo: true, totalKobo: true },
     });
@@ -329,7 +329,7 @@ async function platformMetrics() {
       + CASE WHEN "totalKobo" >= 1000000 THEN 5000 ELSE 0 END
     ), 0)::bigint AS fees
     FROM checkouts
-    WHERE status = 'paid' ${from ? Prisma.sql`AND "paidAt" >= ${from}` : Prisma.empty}
+    WHERE status = 'paid' AND provider = 'ninejapay' ${from ? Prisma.sql`AND "paidAt" >= ${from}` : Prisma.empty}
   `;
   const [all, recent, wdAll, wdRecent, payouts, provAll, provRecent] = await Promise.all([
     paidCheckouts(),
