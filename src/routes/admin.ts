@@ -352,7 +352,7 @@ async function platformMetrics() {
       last30Days: (recent._sum.feeKobo ?? 0) + (wdRecent._sum.feeSettlementKobo ?? 0),
     },
     // Duevy's take-home: the processing fee less 9jaPay's 0.5% on collections.
-    fee: {
+    profit: {
       total: checkoutFees - providerFeesTotal,
       providerFees: providerFeesTotal,
       last30Days: (recent._sum.feeKobo ?? 0) - providerFeesRecent,
@@ -371,9 +371,9 @@ async function platformMetrics() {
  * 24 hours by hour, the last 7 days by day, and the last 30 days by day. Each
  * bucket carries what students paid (`volume`), how many payments, the
  * processing fees Duevy earned (`revenue`) and its take-home after 9jaPay's cut
- * (`fee`). Empty buckets are filled with zeros so the axis stays continuous.
+ * (`profit`). Empty buckets are filled with zeros so the axis stays continuous.
  */
-export type AdminTrendPoint = { bucket: string; volume: number; payments: number; revenue: number; fee: number };
+export type AdminTrendPoint = { bucket: string; volume: number; payments: number; revenue: number; profit: number };
 export type AdminTrends = { day: AdminTrendPoint[]; week: AdminTrendPoint[]; month: AdminTrendPoint[] };
 
 type TrendRow = { bucket: string; volume: bigint; payments: number; fees: bigint };
@@ -382,7 +382,7 @@ function toTrendPoints(rows: TrendRow[]): AdminTrendPoint[] {
   return rows.map((r) => {
     const volume = Number(r.volume);
     const revenue = Number(r.fees);
-    return { bucket: r.bucket, volume, payments: r.payments, revenue, fee: revenue - providerCollectionFee(volume) };
+    return { bucket: r.bucket, volume, payments: r.payments, revenue, profit: revenue - providerCollectionFee(volume) };
   });
 }
 
@@ -600,7 +600,7 @@ async function computeAdminOverview() {
     dues,
     floatHeld: Math.max(0, fin.held),
     revenue: metrics.revenue,
-    fee: metrics.fee,
+    profit: metrics.profit,
     transactions: metrics.transactions,
     trends,
     attention,

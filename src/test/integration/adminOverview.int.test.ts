@@ -5,7 +5,7 @@ import { api, makeSpace, startHttp, stopHttp, tokenFor } from './fixtures';
 
 /**
  * The admin overview splits active reps into leads and co-reps and reports
- * Duevy's fee (revenue less 9jaPay sweep charges). The figures are cached,
+ * Duevy's profit (revenue less 9jaPay sweep charges). The figures are cached,
  * so each read drops the cache first to measure the effect of a change.
  */
 let token: string;
@@ -26,18 +26,18 @@ async function overview() {
     activeReps: number;
     activeLeadReps: number;
     activeCoReps: number;
-    fee: { total: number; providerFees: number; last30Days: number };
+    profit: { total: number; providerFees: number; last30Days: number };
     trends: { day: TrendPoint[]; week: TrendPoint[]; month: TrendPoint[] };
   };
 }
 
-type TrendPoint = { bucket: string; volume: number; payments: number; revenue: number; fee: number };
+type TrendPoint = { bucket: string; volume: number; payments: number; revenue: number; profit: number };
 
-describe('admin overview: rep split and fee', () => {
+describe('admin overview: rep split and profit', () => {
   it('counts a new lead under reps and a new co-rep under co-reps', async () => {
     const before = await overview();
-    expect(typeof before.fee.total).toBe('number');
-    expect(typeof before.fee.providerFees).toBe('number');
+    expect(typeof before.profit.total).toBe('number');
+    expect(typeof before.profit.providerFees).toBe('number');
     // Trends come at three zoom levels, each zero-filled to a fixed length.
     expect(before.trends.day).toHaveLength(24);
     expect(before.trends.week).toHaveLength(7);
@@ -45,7 +45,7 @@ describe('admin overview: rep split and fee', () => {
     expect(before.trends.day[0]!.bucket).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:00:00$/);
     expect(before.trends.week[0]!.bucket).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     for (const p of [...before.trends.day, ...before.trends.week, ...before.trends.month]) {
-      expect(p.fee).toBe(p.revenue - Math.ceil((p.volume * 50) / 10_000));
+      expect(p.profit).toBe(p.revenue - Math.ceil((p.volume * 50) / 10_000));
     }
 
     // makeSpace provisions one active lead rep.
