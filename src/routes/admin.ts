@@ -10,7 +10,7 @@ import { ok, fail, errors } from '../lib/response';
 import { parseListQuery, buildMeta } from '../lib/pagination';
 import { serializeAppUser, serializeAdminAuditLog, serializeDispute, serializeFeedback, serializeTransaction, serializePayout } from '../lib/serializers';
 import { writeAdminAudit } from '../lib/adminAudit';
-import { checkoutFee, computeChargeFor, feeBpsForSpace, generateReference, providerCollectionFee } from '../lib/money';
+import { checkoutFee, computeChargeFor, feeBpsForSpace, generateReference, PROVIDER_COLLECTION_FEE_BPS, providerCollectionFee } from '../lib/money';
 import { appendLedgerEntry, lockSpace } from '../services/ledger.service';
 import { CLEARED_PIN, cancelPayout } from '../services/withdrawal.service';
 import { adminKycSummary, listLivenessForReview, listNinReviews, listStudentIdsForReview, reviewLiveness, reviewNin, reviewStudentId } from '../services/kyc.service';
@@ -321,21 +321,29 @@ async function platformMetrics() {
       where: { status: 'success', feeSettledAt: from ? { gte: from } : { not: null } },
       _sum: { feeSettlementKobo: true },
     });
-  const [all, recent, wdAll, wdRecent, payouts] = await Promise.all([
+  // 9jaPay charges 0.5% (capped ₦750) + ₦50 stamp duty (≥ ₦10K) per sweep.
+  // Computed per-checkout so the cap and stamp duty apply correctly.
+  const providerFeesSql = (from?: Date) => db.$queryRaw<[{ fees: bigint }]>`
+    SELECT COALESCE(SUM(
+      LEAST(CEIL("totalKobo" * ${PROVIDER_COLLECTION_FEE_BPS} / 10000), 75000)
+      + CASE WHEN "totalKobo" >= 1000000 THEN 5000 ELSE 0 END
+    ), 0)::bigint AS fees
+    FROM checkouts
+    WHERE status = 'paid' ${from ? Prisma.sql`AND "paidAt" >= ${from}` : Prisma.empty}
+  `;
+  const [all, recent, wdAll, wdRecent, payouts, provAll, provRecent] = await Promise.all([
     paidCheckouts(),
     paidCheckouts(since),
     keptWithdrawalFees(),
     keptWithdrawalFees(since),
     db.payout.count({ where: { status: 'success' } }),
+    providerFeesSql(),
+    providerFeesSql(since),
   ]);
   const checkoutFees = all._sum.feeKobo ?? 0;
   const withdrawalFees = wdAll._sum.feeSettlementKobo ?? 0;
-  // What 9jaPay actually takes out of collections — currently ₦0 (its 0.5% isn't
-  // billed on the inflow; see providerCollectionFee). Applied to the aggregate,
-  // which is correct while the rate is 0; if 9jaPay starts billing, switch to a
-  // per-checkout sum so the ₦750 cap and ₦50 stamp duty are right.
-  const providerFeesTotal = providerCollectionFee(all._sum.totalKobo ?? 0);
-  const providerFeesRecent = providerCollectionFee(recent._sum.totalKobo ?? 0);
+  const providerFeesTotal = Number(provAll[0]?.fees ?? 0n);
+  const providerFeesRecent = Number(provRecent[0]?.fees ?? 0n);
   return {
     revenue: {
       total: checkoutFees + withdrawalFees,
@@ -343,9 +351,7 @@ async function platformMetrics() {
       withdrawalFees,
       last30Days: (recent._sum.feeKobo ?? 0) + (wdRecent._sum.feeSettlementKobo ?? 0),
     },
-    // Duevy's take-home: the processing fee less what 9jaPay actually bills on
-    // collections. 9jaPay currently charges ₦0 on the inflow (verified on the
-    // live ledger), so this is effectively the full 1.5% fee kept.
+    // Duevy's take-home: the processing fee less 9jaPay's 0.5% on collections.
     fee: {
       total: checkoutFees - providerFeesTotal,
       providerFees: providerFeesTotal,
