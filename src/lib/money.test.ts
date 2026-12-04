@@ -60,14 +60,16 @@ describe('checkoutFee — 1.5%, on top', () => {
     expect(500_000 - checkoutFee(500_000, 130)).toBe(493_500);
   });
 
-  it('providerCollectionFee — 9jaPay bills ₦0 on collections (verified on the live ledger), so Duevy keeps the whole fee', () => {
+  it('providerCollectionFee — 9jaPay charges 0.5% (capped ₦750) + ₦50 stamp duty from ₦10,000', () => {
     const total = 507_500; // a ₦5,000 due paid with its ₦75 fee
-    expect(providerCollectionFee(total)).toBe(0);
-    // The full ₦75 processing fee is Duevy's take-home on this collection.
-    expect(checkoutFee(500_000) - providerCollectionFee(total)).toBe(7_500);
+    // 0.5% of ₦5,075 = ₦25.375 → ceil = ₦25.38 (2538 kobo). Below ₦10K: no stamp duty.
+    expect(providerCollectionFee(total)).toBe(2_538);
+    expect(checkoutFee(500_000) - providerCollectionFee(total)).toBe(7_500 - 2_538);
     expect(providerCollectionFee(0)).toBe(0);
-    // No charge even above the ₦10,000 stamp-duty threshold, while the rate is 0.
-    expect(providerCollectionFee(2_000_000)).toBe(0);
+    // Above ₦10K: 0.5% + ₦50 stamp duty. ₦20,000 → ceil(0.5% × 2,000,000) = 10,000 + 5,000.
+    expect(providerCollectionFee(2_000_000)).toBe(10_000 + 5_000);
+    // Cap test: ₦2,000,000 → ceil(0.5% × 200,000,000) = 1,000,000 → capped at 75,000 + 5,000 stamp.
+    expect(providerCollectionFee(200_000_000)).toBe(75_000 + 5_000);
   });
 
   it('is zero for an empty basket and rejects non-integer or negative kobo', () => {
