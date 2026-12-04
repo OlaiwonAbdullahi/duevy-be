@@ -127,13 +127,12 @@ adminRouter.get('/health', requireAdminPermission('userManagement'), async (_req
   const payoutStale = new Date(now - 60 * 60 * 1000);
   const checkoutStale = new Date(now - 30 * 60 * 1000);
 
-  const [deadWebhooks, retryingWebhooks, stuckPayouts, checkoutsNeedingReview, unresolvedCheckouts, unsettledFees, pendingStudentIds, samples] = await Promise.all([
+  const [deadWebhooks, retryingWebhooks, stuckPayouts, checkoutsNeedingReview, unresolvedCheckouts, pendingStudentIds, samples] = await Promise.all([
     db.webhookEvent.count({ where: { status: 'dead', provider: { not: 'anchor' } } }),
     db.webhookEvent.count({ where: { status: 'failed' } }),
     db.payout.count({ where: { status: { in: ['pending', 'processing'] }, requestedAt: { lte: payoutStale } } }),
     db.checkout.count({ where: { needsReview: true } }),
     db.checkout.count({ where: { status: 'pending', expiresAt: { lte: checkoutStale } } }),
-    db.payout.count({ where: { status: 'success', feeSettledAt: null, settledAt: { lte: payoutStale } } }),
     db.user.count({ where: { studentIdStatus: 'pending' } }),
     db.webhookEvent.findMany({
       where: { status: { in: ['dead', 'failed'] }, provider: { not: 'anchor' } },
@@ -149,7 +148,6 @@ adminRouter.get('/health', requireAdminPermission('userManagement'), async (_req
     stuckPayouts,
     checkoutsNeedingReview,
     unresolvedCheckouts,
-    unsettledWithdrawalFees: unsettledFees,
     pendingStudentIds,
     healthy: deadWebhooks === 0 && stuckPayouts === 0 && checkoutsNeedingReview === 0 && unresolvedCheckouts === 0,
     recentWebhookFailures: samples.map((e) => ({
@@ -303,9 +301,7 @@ adminRouter.get('/payouts', requireAdminPermission('payouts'), async (req: Reque
 
 /**
  * Duevy's revenue and payment counts, all-time and for the last 30 days.
- *  revenue      = processing fees on paid checkouts + the withdrawal fees kept
- *                 (feeSettlementKobo; Bachs-era withdrawals only — under
- *                 9jaPay the withdrawal fee is 9jaPay's own charge)
+ *  revenue      = processing fees on paid checkouts
  *  transactions = paid student checkouts; volume is what students paid
  */
 async function platformMetrics() {
@@ -315,11 +311,6 @@ async function platformMetrics() {
       where: { status: 'paid', provider: 'ninejapay', ...(from ? { paidAt: { gte: from } } : {}) },
       _count: { _all: true },
       _sum: { feeKobo: true, totalKobo: true },
-    });
-  const keptWithdrawalFees = (from?: Date) =>
-    db.payout.aggregate({
-      where: { status: 'success', feeSettledAt: from ? { gte: from } : { not: null } },
-      _sum: { feeSettlementKobo: true },
     });
   // 9jaPay charges 0.5% (capped ₦750) + ₦50 stamp duty (≥ ₦10K) per sweep.
   // Computed per-checkout so the cap and stamp duty apply correctly.
@@ -331,25 +322,21 @@ async function platformMetrics() {
     FROM checkouts
     WHERE status = 'paid' AND provider = 'ninejapay' ${from ? Prisma.sql`AND "paidAt" >= ${from}` : Prisma.empty}
   `;
-  const [all, recent, wdAll, wdRecent, payouts, provAll, provRecent] = await Promise.all([
+  const [all, recent, payouts, provAll, provRecent] = await Promise.all([
     paidCheckouts(),
     paidCheckouts(since),
-    keptWithdrawalFees(),
-    keptWithdrawalFees(since),
     db.payout.count({ where: { status: 'success' } }),
     providerFeesSql(),
     providerFeesSql(since),
   ]);
   const checkoutFees = all._sum.feeKobo ?? 0;
-  const withdrawalFees = wdAll._sum.feeSettlementKobo ?? 0;
   const providerFeesTotal = Number(provAll[0]?.fees ?? 0n);
   const providerFeesRecent = Number(provRecent[0]?.fees ?? 0n);
   return {
     revenue: {
-      total: checkoutFees + withdrawalFees,
+      total: checkoutFees,
       checkoutFees,
-      withdrawalFees,
-      last30Days: (recent._sum.feeKobo ?? 0) + (wdRecent._sum.feeSettlementKobo ?? 0),
+      last30Days: recent._sum.feeKobo ?? 0,
     },
     // Duevy's take-home: the processing fee less 9jaPay's 0.5% on collections.
     profit: {
