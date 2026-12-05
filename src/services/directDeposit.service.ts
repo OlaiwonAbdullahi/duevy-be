@@ -1,5 +1,6 @@
 import { db } from '../config/db';
 import { logger } from '../lib/logger';
+import { directDepositFee } from '../lib/money';
 import { getPaymentProvider } from '../providers/payment';
 import { appendLedgerEntry, lockSpace } from './ledger.service';
 
@@ -45,11 +46,15 @@ export async function syncDirectDeposits(spaceId: string, now = new Date()): Pro
       await lockSpace(tx, spaceId);
       const seen = await tx.directDeposit.findUnique({ where: { providerTransactionId: c.transactionId }, select: { id: true } });
       if (seen) return false;
+      const fee = directDepositFee(c.amountKobo);
+      const net = c.amountKobo - fee;
       const deposit = await tx.directDeposit.create({
         data: {
           spaceId,
           providerTransactionId: c.transactionId,
           amountKobo: c.amountKobo,
+          feeKobo: fee,
+          netToSpace: net,
           senderName: c.senderName,
           senderAccountNumber: c.senderAccountNumber,
           senderBank: c.senderBank,
@@ -61,7 +66,10 @@ export async function syncDirectDeposits(spaceId: string, now = new Date()): Pro
         spaceId,
         type: 'direct_deposit',
         direction: 'credit',
-        amountKobo: c.amountKobo,
+        amountKobo: net,
+        grossKobo: c.amountKobo,
+        feeKobo: fee,
+        netKobo: net,
         reference: c.transactionId,
         description: `Sent straight to the space account by ${c.senderName ?? 'an unknown sender'}`,
         directDepositId: deposit.id,

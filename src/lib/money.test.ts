@@ -4,6 +4,7 @@ import {
   checkoutFee,
   computeCharge,
   computeChargeFor,
+  directDepositFee,
   feeBpsForSpace,
   computeWithdrawal,
   decimalToKobo,
@@ -70,6 +71,13 @@ describe('checkoutFee — 1.5%, on top', () => {
     expect(providerCollectionFee(2_000_000)).toBe(10_000 + 5_000);
     // Cap test: ₦2,000,000 → ceil(0.5% × 200,000,000) = 1,000,000 → capped at 75,000 + 5,000 stamp.
     expect(providerCollectionFee(200_000_000)).toBe(75_000 + 5_000);
+  });
+
+  it('directDepositFee — 1% of the deposit amount', () => {
+    expect(directDepositFee(500_000)).toBe(5_000); // ₦50 on a ₦5,000 deposit
+    expect(directDepositFee(100)).toBe(1); // 1 kobo → ceil = 1
+    expect(directDepositFee(0)).toBe(0);
+    expect(directDepositFee(1_234_567)).toBe(12_346); // ceil(12345.67)
   });
 
   it('is zero for an empty basket and rejects non-integer or negative kobo', () => {

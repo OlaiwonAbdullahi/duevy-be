@@ -78,6 +78,14 @@ function numberToPlainString(n: number): string {
  */
 export const COLLECTION_FEE_BPS = 150;
 
+/** 1% fee on direct deposits (money sent straight to a space's VA, not through a checkout). */
+export const DIRECT_DEPOSIT_FEE_BPS = 100;
+
+export function directDepositFee(amountKobo: number): number {
+  assertKobo(amountKobo, 'amountKobo');
+  return Math.ceil((amountKobo * DIRECT_DEPOSIT_FEE_BPS) / 10_000);
+}
+
 /**
  * 9jaPay adds 7.5% VAT on its transfer charge, debited from the sender as a
  * separate line (live, 2026-11-09: a ₦1,900 transfer cost ₦10 + ₦0.75 VAT).

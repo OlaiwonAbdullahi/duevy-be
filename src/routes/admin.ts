@@ -322,27 +322,47 @@ async function platformMetrics() {
     FROM checkouts
     WHERE status = 'paid' AND provider = 'ninejapay' ${from ? Prisma.sql`AND "paidAt" >= ${from}` : Prisma.empty}
   `;
-  const [all, recent, payouts, provAll, provRecent] = await Promise.all([
+  const directDeposits = (from?: Date) =>
+    db.directDeposit.aggregate({
+      where: from ? { receivedAt: { gte: from } } : {},
+      _sum: { feeKobo: true, amountKobo: true },
+    });
+  const directDepositProviderFees = (from?: Date) => db.$queryRaw<[{ fees: bigint }]>`
+    SELECT COALESCE(SUM(
+      LEAST(CEIL("amountKobo" * ${PROVIDER_COLLECTION_FEE_BPS} / 10000), 75000)
+      + CASE WHEN "amountKobo" >= 1000000 THEN 5000 ELSE 0 END
+    ), 0)::bigint AS fees
+    FROM "direct_deposits"
+    ${from ? Prisma.sql`WHERE "receivedAt" >= ${from}` : Prisma.empty}
+  `;
+  const [all, recent, payouts, provAll, provRecent, ddAll, ddRecent, ddProvAll, ddProvRecent] = await Promise.all([
     paidCheckouts(),
     paidCheckouts(since),
     db.payout.count({ where: { status: 'success' } }),
     providerFeesSql(),
     providerFeesSql(since),
+    directDeposits(),
+    directDeposits(since),
+    directDepositProviderFees(),
+    directDepositProviderFees(since),
   ]);
   const checkoutFees = all._sum.feeKobo ?? 0;
-  const providerFeesTotal = Number(provAll[0]?.fees ?? 0n);
-  const providerFeesRecent = Number(provRecent[0]?.fees ?? 0n);
+  const ddFees = ddAll._sum.feeKobo ?? 0;
+  const ddFeesRecent = ddRecent._sum.feeKobo ?? 0;
+  const providerFeesTotal = Number(provAll[0]?.fees ?? 0n) + Number(ddProvAll[0]?.fees ?? 0n);
+  const providerFeesRecent = Number(provRecent[0]?.fees ?? 0n) + Number(ddProvRecent[0]?.fees ?? 0n);
+  const totalRevenue = checkoutFees + ddFees;
   return {
     revenue: {
-      total: checkoutFees,
+      total: totalRevenue,
       checkoutFees,
-      last30Days: recent._sum.feeKobo ?? 0,
+      directDepositFees: ddFees,
+      last30Days: (recent._sum.feeKobo ?? 0) + ddFeesRecent,
     },
-    // Duevy's take-home: the processing fee less 9jaPay's 0.5% on collections.
     profit: {
-      total: checkoutFees - providerFeesTotal,
+      total: totalRevenue - providerFeesTotal,
       providerFees: providerFeesTotal,
-      last30Days: (recent._sum.feeKobo ?? 0) - providerFeesRecent,
+      last30Days: (recent._sum.feeKobo ?? 0) + ddFeesRecent - providerFeesRecent,
     },
     transactions: {
       count: all._count._all,

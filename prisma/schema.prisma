@@ -1236,6 +1236,8 @@ model DirectDeposit {
   spaceId               String
   providerTransactionId String   @unique
   amountKobo            Int
+  feeKobo               Int      @default(0)
+  netToSpace            Int?
   senderName            String?
   senderAccountNumber   String?
   senderBank            String?
